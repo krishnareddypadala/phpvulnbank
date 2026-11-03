@@ -58,6 +58,7 @@ class OpenApiSpec
             ],
             'tags' => [
                 ['name' => 'Authentication'],
+                ['name' => 'Password reset'],
                 ['name' => 'Registration'],
                 ['name' => 'Accounts'],
                 ['name' => 'Transfers'],
@@ -121,6 +122,28 @@ class OpenApiSpec
             '/api/v2/auth/logout' => [
                 'post' => self::op('Authentication', 'Log out', 'Invalidates the session.', [], true,
                     responses: ['200' => 'Logged out.']),
+            ],
+            '/api/v2/password/forgot' => [
+                'post' => self::op(
+                    'Password reset', 'Request a password-reset link',
+                    'Emails a reset link to the account owner. The hostname in that link is taken from the request Host header (or X-Forwarded-Host), not from a configured origin, so an attacker chooses where the victim\'s reset link points.',
+                    ['VULN-93 host-header reset-link poisoning', 'VULN-28 predictable, reusable token'],
+                    false,
+                    body: ['uname' => 'string'],
+                    responses: ['200' => 'Generic acknowledgement. The token is never returned in the body; it travels only in the mailed link (storage/logs/laravel.log under the log mailer).'],
+                    notes: "Send `Host: evil.attacker.com` (or `X-Forwarded-Host: evil.attacker.com`) with `uname=<victim>`; the mailed link points at the attacker host carrying the victim's token."
+                ),
+            ],
+            '/api/v2/password/reset' => [
+                'post' => self::op(
+                    'Password reset', 'Set a new password with a reset token',
+                    'Consumes a reset token and sets a new password. The token is never aged out and never marked used, so a captured token can be replayed indefinitely.',
+                    ['VULN-28 non-expiring, reusable reset token'],
+                    false,
+                    body: ['token' => 'string', 'pwd' => 'string'],
+                    responses: ['200' => 'Password changed.', '400' => 'Invalid token.'],
+                    notes: 'Replay a token captured from a poisoned link (VULN-93) to take the account over.'
+                ),
             ],
             '/api/v2/register/json' => [
                 'post' => self::op(

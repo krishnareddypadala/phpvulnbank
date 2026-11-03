@@ -19,8 +19,9 @@ Base URL below is the app root; the API lives under `/api/v2`.
 
 | Implemented | Designed, not yet built |
 |---|---|
-| VULN-01 … 25 (legacy port), 35, 66, 67 | VULN-26 … 51 ([`proposed-lessons.md`](proposed-lessons.md)) |
-| VULN-46, 47 (audit log) | VULN-52 … 65 ([`proposed-lessons-jwt.md`](proposed-lessons-jwt.md)) |
+| VULN-01 … 25 (legacy port), 35, 66, 67 | VULN-26, 27, 29 … 34, 36 … 51 ([`proposed-lessons.md`](proposed-lessons.md)) |
+| VULN-28, 93 (password reset, Feature F5) | VULN-52 … 65 ([`proposed-lessons-jwt.md`](proposed-lessons-jwt.md)) |
+| VULN-46, 47 (audit log) | |
 | VULN-73, 75, 77, 81, 82, 87, 88, 90, 91, 92 (MCP) | VULN-72, 74, 76, 78 … 80, 83 … 86, 89 |
 
 ### MCP layer
@@ -332,6 +333,50 @@ without `PHPVULNBANK_LAB=1` (see `App\Support\McpGuard`).
   lesson. It also means input reaches the app without the validation layer ever
   seeing it.
 - **Fix:** parse according to the declared type and reject mismatches.
+
+## VULN-93 · Host-header injection → password-reset poisoning
+**CWE-644 · OWASP A05 / A07 · WSTG-CONF · High**
+
+- **Where:** `app/Http/Controllers/Api/V2/PasswordResetController.php` — `forgot()`
+- **Route:** `POST /api/v2/password/forgot`, parameter `uname`
+- **Feature:** F5, the password-reset-by-email flow (new in the port; the legacy
+  app had no account recovery at all).
+- **Protection removed:** the reset link is assembled from the request's own
+  `Host` header — `X-Forwarded-Host` if present, otherwise `getHttpHost()` —
+  instead of from the configured `APP_URL`. Neither header is validated, and no
+  `TrustHosts` allow-list is registered at the framework edge.
+- **Reach it:** request a reset for a victim while sending
+  `Host: evil.attacker.com` (or `X-Forwarded-Host: evil.attacker.com`). The
+  victim receives a genuine reset email from the real bank whose link points at
+  the attacker's host. When they click it, the token is delivered to the
+  attacker, who replays it against `POST /api/v2/password/reset`. Unauthenticated
+  account takeover. The mailed link lands in `storage/logs/laravel.log` (the
+  `log` mailer), which stands in for the victim's inbox in the lab.
+- **Why the response is intentionally generic:** `forgot()` returns an identical
+  message whether or not the account exists and never returns the token, so the
+  only way to obtain the link is the mailed email — which is what makes the
+  host-header step necessary rather than redundant.
+- **Fix:**
+  ```php
+  $url = rtrim(config('app.url'), '/').'/reset?token='.$token;
+  ```
+  and add a `TrustHosts` middleware with an allow-list so `getHttpHost()` can no
+  longer return an attacker-chosen value.
+- **Lab handout:** [`host-header-lab.md`](host-header-lab.md).
+
+## VULN-28 · Predictable, reusable, non-expiring reset token
+**CWE-340 · OWASP A07 · Medium**
+
+- **Where:** `PasswordResetController::forgot()` and the
+  `password_resets` migration.
+- **Protection removed:** the token is `uniqid()` (derived from the server clock
+  in microseconds), the table has no `expires_at` and no `used_at`, and
+  `reset()` deletes nothing — so a token is guessable within a narrow window and
+  can be replayed indefinitely.
+- **Reach it:** capture one token and reset the same account's password twice;
+  both succeed. Chains directly with VULN-93.
+- **Fix:** Laravel's `Password` broker — a cryptographically random, hashed,
+  single-use, expiring token.
 
 ---
 

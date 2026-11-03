@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V2\AuthController;
 use App\Http\Controllers\Api\V2\FeedbackController;
 use App\Http\Controllers\Api\V2\KycController;
 use App\Http\Controllers\Api\V2\OpenApiController;
+use App\Http\Controllers\Api\V2\PasswordResetController;
 use App\Http\Controllers\Api\V2\RegisterController;
 use App\Http\Controllers\Api\V2\TransferController;
 use Illuminate\Support\Facades\Route;
@@ -39,6 +40,12 @@ Route::prefix('v2')->group(function (): void {
     // reflected XSS, VULN-24 enumeration, VULN-25 no rate limit.
     Route::post('auth/login', [AuthController::class, 'login']);
     Route::post('auth/logout', [AuthController::class, 'logout']);
+
+    // ---- Password reset (Feature F5) -------------------------------------
+    // VULN-93 host-header reset-link poisoning, VULN-28 predictable token.
+    // Unauthenticated by design -- recovery precedes being able to log in.
+    Route::post('password/forgot', [PasswordResetController::class, 'forgot']);
+    Route::post('password/reset', [PasswordResetController::class, 'reset']);
 
     // ---- Registration ----------------------------------------------------
     // VULN-06 SQLi, VULN-09 XXE, VULN-66 mass assignment, VULN-67 content

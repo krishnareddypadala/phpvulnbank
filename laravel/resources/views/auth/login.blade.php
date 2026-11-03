@@ -13,7 +13,8 @@
 
     <p>
         <a href="/register/xml">Register (XML)</a> |
-        <a href="/register/json">Register (JSON)</a>
+        <a href="/register/json">Register (JSON)</a> |
+        <a href="/forgot">Forgot password?</a>
     </p>
 @endsection
 

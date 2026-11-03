@@ -25,6 +25,8 @@ Route::view('/admin', 'admin.index');
 Route::view('/lookup', 'account.lookup');
 Route::view('/kyc', 'kyc.upload');
 Route::view('/docs', 'docs');
+Route::view('/forgot', 'auth.forgot');
+Route::view('/reset', 'auth.reset');
 
 Route::get('/register/{mode}', fn (string $mode) => view('auth.register', [
     'mode' => in_array($mode, ['xml', 'json'], true) ? $mode : 'json',
