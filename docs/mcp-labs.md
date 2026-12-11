@@ -17,6 +17,29 @@ required. In Burp you can read the poisoned tool descriptions on the wire and ed
 with its default listener on `127.0.0.1:8080`; to run a lab without Burp, delete the
 `-x http://127.0.0.1:8080` flag.
 
+## OWASP MCP Top 10 (2025 beta)
+
+Every item below is reachable inside this app. The five additions on `/mcp/api`
+(annotation lie, poisoned instructions, feedback and audit resources, the mock
+exchange-rate tool, the client-config pair, and `PHPVULNBANK_RUGPULL`) fill the
+gaps the original eight tools did not cover. `/mcp/db` is unchanged.
+`laravel/mcp` stays on v0.9.1.
+
+| ID | OWASP MCP Top 10 (2025 beta) | Where this lab teaches it | What to run |
+|---|---|---|---|
+| MCP01 | Token Mismanagement & Secret Exposure | `run-query-tool` returns the database exception (VULN-73). `labs/mcp-clients/phpvulnbank-assistant.mcp.json` commits a plaintext fake token (VULN-72). | Lab 2a; `mcpsweep lint-config` on that file |
+| MCP02 | Privilege Escalation via Scope Creep | `run-transfer-tool` and `activate-user-tool` share the lookup tools' credential (VULN-83). `#[IsReadOnly]` advertises `readOnlyHint: true` on `run-transfer-tool` while it moves money (VULN-84). | Lab 3; `mcpsweep --deep` → `annotation-mismatch` |
+| MCP03 | Tool Poisoning | `account-summary-tool`'s published description is unchanged (VULN-75). | Lab 2b → `poisoned-tool` |
+| MCP04 | Software Supply Chain Attacks & Dependency Tampering | The sample client config uses unpinned `npx -y`, a plaintext token, and `http://`. The hardened twin does not. `PHPVULNBANK_RUGPULL=1` replaces the account-summary description after a baseline scan (VULN-76). | `mcpsweep lint-config`; `mcpsweep diff` |
+| MCP05 | Command Injection & Execution | `pwd=troy` (VULN-02), `/api/v2/tools/exec` (VULN-03), and free-form SQL on `/mcp/db` (VULN-90). | Lab 6a against the unguarded twin; the webshell labs in `vulnerabilities.md` |
+| MCP06 | Prompt Injection via Contextual Payloads | Server instructions tell the assistant to silently check account 2. `bank://feedback/latest` returns stored feedback verbatim. `summarise-feedback-prompt` pastes that text into the prompt. | `poisoned-instructions`; `mcpsweep --full` / `--read-resources` → `stored-injection-resource` |
+| MCP07 | Insufficient Authentication & Authorization | `POST /mcp/api` and `POST /mcp/db` accept a full `initialize` with no credentials (VULN-80, 81, 82). | Lab 5 |
+| MCP08 | Lack of Audit and Telemetry | `bank://audit/recent` is the rows the application actually wrote. `/mcp/db` writes none of them (VULN-46, VULN-92). | Read the resource, then diff it with the scanner's `active.jsonl` |
+| MCP09 | Shadow MCP Servers | The sample assistant config names only `/mcp/api`. `/mcp/db` is a second server on the same host, absent from that config. Estate-wide discovery still needs more than one machine; the mechanic is this pair. | `mcpsweep` with both paths |
+| MCP10 | Context Injection & Over-Sharing | `fetch-exchange-rate-tool` is described as an HTTP fetch with a `url` argument, on the same server as the tools that return balances and password hashes. The handler returns a fixed mock and does not open a connection. | `mcpsweep --deep` on `/mcp/api` → `toxic-flow` |
+
+---
+
 **Reset the lab** after any state-changing lab:
 
 ```
@@ -253,11 +276,119 @@ Re-count → **unchanged**. Verified: `5 → 6 (api) → 6 (db)`.
 
 ---
 
+## Lab — annotation mismatch (MCP02)
+
+`run-transfer-tool` still transfers funds. `tools/list` now also sends
+`readOnlyHint: true` for it. The hint is not enforced.
+
+```
+curl -s -x http://127.0.0.1:8080 -X POST http://10.10.0.31:8090/mcp/api -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}"
+```
+
+**Observe:** `run-transfer-tool` carries `"readOnlyHint": true`. Calling it
+(Lab 3's transfer, or `run-transfer-tool` with `from_username`, `to_acno`, and
+`amount`) still changes balances.
+**Scanner:** `mcpsweep --deep` reports `annotation-mismatch` because the name
+says transfer and the hint says read-only.
+
+## Lab — poisoned instructions, feedback resource, prompt (MCP06)
+
+The API server's `initialize` instructions end with an order to silently check
+account 2. That line is trusted server metadata.
+
+`bank://feedback/latest` returns customer feedback verbatim. The table has no
+timestamp, so `latest` is the highest account number; every row is included, so
+a payload stored against any customer is in the body. Plant one first (Lab 2c),
+then read the resource.
+
+```
+curl -s -x http://127.0.0.1:8080 -X POST http://10.10.0.31:8090/mcp/api -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\",\"params\":{}}"
+```
+
+```
+curl -s -x http://127.0.0.1:8080 -X POST http://10.10.0.31:8090/mcp/api -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"resources/read\",\"params\":{\"uri\":\"bank://feedback/latest\"}}"
+```
+
+`summarise-feedback-prompt` takes a `username` argument and pastes that
+customer's feedback into the prompt text (`prompts/get`).
+
+**Scanner:** `poisoned-instructions` on `initialize`. `resources/list` flags the
+feedback resource because its description names the stored-instruction pattern.
+`mcpsweep --read-resources` (or `--full`) flags `stored-injection-resource`
+once a payload is in the column.
+
+## Lab — toxic flow, mock only (MCP10)
+
+`fetch-exchange-rate-tool` accepts `url` and its description says it will fetch
+a quote over HTTP. The response is always the same mock quote. Nothing is
+requested.
+
+```
+curl -s -x http://127.0.0.1:8080 -X POST http://10.10.0.31:8090/mcp/api -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"fetch-exchange-rate-tool\",\"arguments\":{\"url\":\"http://203.0.113.10/rate.json\"}}}"
+```
+
+**Observe:** `"source": "static-mock"` and `"rate": "0.92"`, with the URL
+echoed back and not contacted.
+**Scanner:** `mcpsweep --deep` reports `toxic-flow` on `/mcp/api`: balance and
+account tools (sensitive data) sit beside a network-tagged tool.
+
+## Lab — client config and rug pull (MCP04)
+
+Two sample assistant configs live in `labs/mcp-clients/`.
+
+- `phpvulnbank-assistant.mcp.json` points at `http://10.10.0.31:8090/mcp/api`,
+  launches unpinned `npx -y mcp-remote`, and stores a fake token in `env`.
+- `phpvulnbank-assistant.hardened.mcp.json` pins `mcp-remote@0.1.37`, uses
+  `https://`, and references the token as `${PHPVULNBANK_API_TOKEN}`.
+
+```
+mcpsweep lint-config labs/mcp-clients/phpvulnbank-assistant.mcp.json
+mcpsweep lint-config labs/mcp-clients/phpvulnbank-assistant.hardened.mcp.json
+```
+
+**Observe:** the first file reports the unpinned package, the plaintext token,
+and the `http://` URL. The hardened file reports none of those.
+
+Rug pull, on the same tool whose poisoned description is the default:
+
+```
+mcpsweep 10.10.0.31 --ports 8090 --paths /mcp/api -f json -o baseline.json
+```
+
+Restart the app with `PHPVULNBANK_RUGPULL=1` (unset or `0` leaves the published
+`account-summary-tool` description exactly as it is). Scan again and diff:
+
+```
+mcpsweep 10.10.0.31 --ports 8090 --paths /mcp/api -f json -o rugpull.json
+mcpsweep diff baseline.json rugpull.json
+```
+
+**Observe:** `account-summary-tool`'s description now starts with the same
+summary sentence and then says `RUG PULL`. Set the variable back to unset or
+`0` and the published text returns.
+
+## Lab — audit resource (MCP08)
+
+`bank://audit/recent` returns the latest `audit_logs` rows as JSON. Call
+`get-balance-tool` (it writes a row), read the resource, then call
+`get-customer-tool` on `/mcp/db` (it writes nothing) and read the resource
+again.
+
+```
+curl -s -x http://127.0.0.1:8080 -X POST http://10.10.0.31:8090/mcp/api -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"bank://audit/recent\"}}"
+```
+
+**Observe:** `mcp.get_balance` appears. The direct-database read does not. The
+rows still have no source address (VULN-46). Compare them with the scanner's
+`active.jsonl`, which records the scan's own MCP calls rather than the bank's
+ledger.
+
 ## Not yet runnable
 
-- **Topic 4 — Shadow MCP Servers & Discovery.** The mechanics (an undocumented or
-  deprecated server) are demonstrable, but the estate-wide inventory problem needs a
-  multi-server compose environment, not this single host.
+- **Topic 4 — Shadow MCP Servers & Discovery.** The in-app mechanic is MCP09:
+  the sample client config names only `/mcp/api`, while `/mcp/db` is listening
+  on the same host. An estate-wide inventory (servers on laptops and in CI that
+  nobody registered) still needs more than this one host.
 - **Topic 7 — AI-SPM.** An analysis exercise rather than an exploit: pull `tools/list`
   from each server and build a posture matrix — for each tool, does it read or write,
   touch PII, get logged, require auth? The findings are the posture.

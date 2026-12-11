@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "phpvulnbank-assistant": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://10.10.0.31:8090/mcp/api"],
+      "env": {
+        "PHPVULNBANK_API_TOKEN": "sk-phpvulnbanklabtoken0001"
+      },
+      "url": "http://10.10.0.31:8090/mcp/api"
+    }
+  }
+}
