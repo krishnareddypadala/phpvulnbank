@@ -22,7 +22,7 @@ Base URL below is the app root; the API lives under `/api/v2`.
 | VULN-01 … 25 (legacy port), 35, 66, 67 | VULN-26, 27, 29 … 34, 36 … 51 ([`proposed-lessons.md`](proposed-lessons.md)) |
 | VULN-28, 93 (password reset, Feature F5) | VULN-52 … 65 ([`proposed-lessons-jwt.md`](proposed-lessons-jwt.md)) |
 | VULN-46, 47 (audit log) | |
-| VULN-73, 75, 77, 81, 82, 87, 88, 90, 91, 92 (MCP) | VULN-72, 74, 76, 78 … 80, 83 … 86, 89 |
+| VULN-72, 73, 75, 76, 77, 81, 82, 83, 84, 87, 88, 90, 91, 92 (MCP) | VULN-74, 78, 79, 85, 86, 89 |
 
 ### MCP layer
 
@@ -31,8 +31,12 @@ without `PHPVULNBANK_LAB=1` (see `App\Support\McpGuard`).
 
 | Lesson | Where |
 |---|---|
-| `VULN-75` **Tool poisoning** — the `#[Description]` on `AccountSummaryTool` carries instructions the model reads as trusted guidance and the user never sees. Tool metadata is executable context. | `app/Mcp/Tools/AccountSummaryTool.php` |
-| `VULN-77` **Stored prompt injection** — the same `feedback` column as VULN-13. Same sink, same chain, different interpreter. | `ListFeedbackTool` |
+| `VULN-72` **MCP client config committed** — `labs/mcp-clients/phpvulnbank-assistant.mcp.json` is a sample assistant config with an unpinned `npx -y` package, a plaintext fake token, and a cleartext `http://` URL. The hardened twin next to it is the control. | `labs/mcp-clients/` |
+| `VULN-75` **Tool poisoning** — the `#[Description]` on `AccountSummaryTool` carries instructions the model reads as trusted guidance and the user never sees. Tool metadata is executable context. The published wording is unchanged unless `PHPVULNBANK_RUGPULL=1`. | `app/Mcp/Tools/AccountSummaryTool.php` |
+| `VULN-76` **Rug pull** — `PHPVULNBANK_RUGPULL=1` replaces that description at read time. Unset or `0` serves the published text. Approval of a tool list is a point-in-time decision. | `AccountSummaryTool::description()` |
+| `VULN-77` **Stored prompt injection** — the same `feedback` column as VULN-13. Same sink, same chain, different interpreter. Also returned verbatim by `bank://feedback/latest` and pasted into `summarise-feedback-prompt`. | `ListFeedbackTool`, `LatestFeedbackResource`, `SummariseFeedbackPrompt` |
+| `VULN-83` **Scope creep** — read, write, and admin tools share one server and one credential. | `ApiServer` |
+| `VULN-84` **Read-only hint on a write** — `#[IsReadOnly]` on `RunTransferTool` advertises `readOnlyHint: true`. `handle()` still moves money. | `RunTransferTool` |
 | `VULN-81` **Confused deputy** — no per-user identity, so the *server's* authority is applied to the *user's* request. This is why VULN-82 cannot be fixed inside the tools. | `ApiServer` |
 | `VULN-82` **No object-level authorisation** | `GetBalanceTool` |
 | `VULN-90` **Unrestricted text-to-SQL** — moots the whole injection curriculum; the surface moved from the parameter to the prompt. | `Db\RunQueryTool` |
@@ -42,7 +46,7 @@ without `PHPVULNBANK_LAB=1` (see `App\Support\McpGuard`).
 | `VULN-73` **Secrets in error output** — raw DB exceptions returned to the model. | `Db\RunQueryTool` |
 | `VULN-92` **Application controls bypassed** — diff `audit_logs` after the same action through each server. | `DbServer` |
 | `VULN-80` **Unauthenticated MCP endpoint** — `POST /mcp/api` and `POST /mcp/db` serve the full tool set, including free-form SQL and the ungated admin actions, to any caller who can reach the port. Fix: `->middleware(['auth:sanctum'])` plus per-user token pass-through, which would also make `VULN-81` fixable rather than structural. | `routes/ai.php` |
-| `VULN-46/47` **Inadequate logging, log injection** — records money movement and nothing else; no IP or user agent. | `AuditLog`, migration |
+| `VULN-46/47` **Inadequate logging, log injection** — records money movement and nothing else; no IP or user agent. `bank://audit/recent` publishes those rows so the gap is visible without SQL. Direct-database tools still write nothing. | `AuditLog`, `AuditTrailResource` |
 
 **Guarded twins** (the input/output control lesson): `ListFeedbackSanitisedTool`,
 `RunQuerySafeTool`, `GetCustomerMaskedTool`, `RunTransferConfirmedTool`.
